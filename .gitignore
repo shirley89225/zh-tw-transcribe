@@ -1,0 +1,11 @@
+__pycache__/
+build/
+dist/
+*.spec
+models/
+.DS_Store
+Thumbs.db
+*.srt
+*_逐字稿.txt
+*_逐字稿.docx
+*_逐字稿.pdf
