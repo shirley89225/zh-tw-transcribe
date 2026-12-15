@@ -174,15 +174,27 @@ python3 transcribe_app.py
 - **Windows：** 雙擊 `打包成執行檔(Windows).bat`
 - **macOS：** 雙擊 `打包成執行檔(Mac).command`
 
-打包後的檔案會在 `dist` 資料夾裡。注意：PyInstaller 無法跨平台打包，Mac 只能包出 `.app`，Windows 只能包出 `.exe`，且 macOS 的 Apple Silicon（M 系列）與 Intel 晶片打包出的執行檔互不相容。
+打包後的檔案會在 `dist` 資料夾裡：
+
+- **Windows：** 執行檔在 `dist\逐字稿轉譯工具\逐字稿轉譯工具.exe`
+- **macOS：** `dist/逐字稿轉譯工具.app`
+
+> [!IMPORTANT]
+> **Windows 版要搬到別處或分享時，請把 `逐字稿轉譯工具` 整個資料夾一起搬，不能只拿 `.exe`。** 程式需要旁邊的 `_internal` 資料夾，少了它就會出現找不到 `python3xx.dll` 的錯誤。想從桌面開啟，請對 `.exe` 按右鍵 →「傳送到」→「桌面（建立捷徑）」。
+
+注意：PyInstaller 無法跨平台打包，Mac 只能包出 `.app`，Windows 只能包出 `.exe`，且 macOS 的 Apple Silicon（M 系列）與 Intel 晶片打包出的執行檔互不相容。
 
 ## 打包「離線分享版」（內含模型，對方不需連網）
 
 1. 執行 `下載分享用模型(Mac).command` 或 `下載分享用模型(Windows).bat`，選擇要包進去的模型大小
 2. 執行完成後會產生一個 `models` 資料夾
 3. 打包成執行檔（如上）
-4. 把 `models` 資料夾複製到 `dist` 資料夾裡，跟打包好的 App／執行檔放在**同一層**
-5. 把 App（或 .exe）跟 `models` 資料夾一起壓縮分享
+4. 把 `models` 資料夾複製到跟執行檔**同一層**的位置：
+   - **Windows：** 放進 `dist\逐字稿轉譯工具\` 裡，跟 `.exe` 和 `_internal` 並排
+   - **macOS：** 放進 `dist/` 裡，跟 `.app` 並排
+5. 壓縮分享：
+   - **Windows：** 壓縮 `逐字稿轉譯工具` 整個資料夾
+   - **macOS：** 把 `.app` 跟 `models` 資料夾一起壓縮
 
 程式會自動偵測旁邊有沒有現成的 `models/<模型大小>` 資料夾，有的話優先離線使用，沒有的話才會嘗試連網下載。
 

@@ -4,8 +4,8 @@ cd /d "%~dp0"
 
 echo ============================================
 echo   準備打包成獨立執行檔（.exe）
-echo   這個步驟只需要做一次，之後產生的 .exe
-echo   可以複製到任何 Windows 電腦上直接雙擊使用
+echo   這個步驟只需要做一次，之後把產生的「整個資料夾」
+echo   複製到其他 Windows 電腦上，就能雙擊裡面的 .exe 使用
 echo   （不需要再安裝 Python）
 echo ============================================
 
@@ -35,12 +35,17 @@ python -m PyInstaller --noconfirm --windowed --name "逐字稿轉譯工具" ^
     transcribe_app.py
 
 echo.
-if exist "dist\逐字稿轉譯工具.exe" (
+if exist "dist\逐字稿轉譯工具\逐字稿轉譯工具.exe" (
     echo ============================================
     echo   打包完成！
-    echo   執行檔位置：dist\逐字稿轉譯工具.exe
-    echo   之後可以把這個 .exe 複製到任何地方
-    echo   （USB、其他電腦皆可），雙擊即可使用。
+    echo   執行檔位置：dist\逐字稿轉譯工具\逐字稿轉譯工具.exe
+    echo.
+    echo   要搬到別處或分享時，請把 dist 裡的
+    echo   「逐字稿轉譯工具」整個資料夾一起搬，
+    echo   不能只拿 .exe，少了旁邊的 _internal 會打不開。
+    echo.
+    echo   想放桌面：對 .exe 按右鍵，選「傳送到」，
+    echo   再選「桌面（建立捷徑）」。
     echo ============================================
 ) else (
     echo 打包似乎沒有成功，請往上捲動查看錯誤訊息。
