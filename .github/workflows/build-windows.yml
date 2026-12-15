@@ -1,0 +1,70 @@
+name: 打包 Windows 執行檔
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "要上傳到哪個 Release（tag 名稱）"
+        required: true
+        default: "v1.0.0"
+  push:
+    branches:
+      - claude/exciting-gauss-9vagug
+    paths:
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v1.0.0' }}
+      ZIP_NAME: zh-tw-transcribe-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安裝套件
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller certifi
+
+      - name: PyInstaller 打包
+        run: >
+          python -m PyInstaller --noconfirm --windowed --name "逐字稿轉譯工具"
+          --collect-all faster_whisper
+          --collect-all ctranslate2
+          --collect-all opencc
+          --collect-all docx
+          --collect-all reportlab
+          --collect-all customtkinter
+          --collect-all sherpa_onnx
+          --collect-all certifi
+          transcribe_app.py
+
+      - name: 檢查執行檔
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/逐字稿轉譯工具/逐字稿轉譯工具.exe")) { throw "找不到 exe" }
+          if (-not (Test-Path "dist/逐字稿轉譯工具/_internal")) { throw "找不到 _internal" }
+
+      - name: 壓縮整個資料夾
+        shell: pwsh
+        run: Compress-Archive -Path "dist/逐字稿轉譯工具" -DestinationPath $env:ZIP_NAME
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zh-tw-transcribe-windows-x64
+          path: ${{ env.ZIP_NAME }}
+
+      - name: 上傳到 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload $env:RELEASE_TAG $env:ZIP_NAME --clobber --repo ${{ github.repository }}
