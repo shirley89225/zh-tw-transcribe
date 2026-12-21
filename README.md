@@ -196,6 +196,8 @@ python3 transcribe_app.py
 
 注意：PyInstaller 無法跨平台打包，Mac 只能包出 `.app`，Windows 只能包出 `.exe`，且 macOS 的 Apple Silicon（M 系列）與 Intel 晶片打包出的執行檔互不相容。
 
+程式圖示是專案資料夾裡的 `icon.ico`（Windows）與 `icon.icns`（macOS）。想換成自己的圖示，用同名檔案取代後重新打包即可。
+
 ## 打包「離線分享版」（內含模型，對方不需連網）
 
 1. 執行 `下載分享用模型(Mac).command` 或 `下載分享用模型(Windows).bat`，選擇要包進去的模型大小

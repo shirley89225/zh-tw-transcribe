@@ -52,6 +52,18 @@ def get_bundle_root():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def set_window_icon(root):
+    """設定 Windows 視窗左上角與工作列的圖示（macOS 使用 .app 本身的圖示）"""
+    if sys.platform != "win32":
+        return
+    # 打包後 icon.ico 會跟程式碼一起放在 _internal 裡，所以不能用 get_bundle_root()
+    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
+    try:
+        root.iconbitmap(icon_path)
+    except tk.TclError:
+        pass  # 圖示載入失敗不影響使用
+
+
 def find_local_model(model_size):
     """檢查旁邊有沒有事先下載好的離線模型資料夾（models/<model_size>）"""
     candidate = os.path.join(get_bundle_root(), "models", model_size)
@@ -716,6 +728,7 @@ def main():
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
     root = ctk.CTk()
+    set_window_icon(root)
     TranscribeApp(root)
     root.mainloop()
 

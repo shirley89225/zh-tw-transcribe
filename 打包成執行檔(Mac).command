@@ -24,6 +24,7 @@ python3 -m pip install pyinstaller
 echo ""
 echo "開始打包，可能需要 10~20 分鐘，請耐心等候，不要關閉視窗..."
 python3 -m PyInstaller --noconfirm --windowed --name "逐字稿轉譯工具" \
+    --icon "icon.icns" \
     --collect-all faster_whisper \
     --collect-all ctranslate2 \
     --collect-all opencc \
