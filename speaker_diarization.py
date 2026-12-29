@@ -14,6 +14,8 @@ import tarfile
 import tempfile
 import urllib.request
 
+import numpy as np
+
 try:
     import sherpa_onnx
 except ImportError:
@@ -29,8 +31,16 @@ SEGMENTATION_URL = f"{_RELEASES}/speaker-segmentation-models/sherpa-onnx-pyannot
 SEGMENTATION_MEMBER = "sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 EMBEDDING_URL = f"{_RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 
-# 自動偵測人數時的分群門檻：數字越小越容易把聲音分成不同人，越大越容易合併成同一人
-AUTO_THRESHOLD = 0.5
+# 第一輪分群的門檻：刻意分得很細（同一人可能被拆成好幾群），第二輪再合併
+FINE_THRESHOLD = 0.5
+# 第二輪合併：只用夠長的講話段比對聲紋，「嗯」「對」和笑聲太短，聲紋不可靠
+RELIABLE_SECONDS = 1.5
+WEIGHT_CAP_SECONDS = 60.0     # 講很久的人不會因此佔掉所有名額，講比較少的人也能保留
+EMBED_TURNS = 10              # 每一群最多取幾段來算聲紋
+EMBED_MAX_SECONDS = 10.0      # 每段最多取幾秒
+# 自動偵測人數時：聲紋差距小於這個值就當成同一人；講話總長太短的不算一位講者
+AUTO_MERGE_DISTANCE = 0.4
+AUTO_MIN_SECONDS = 8.0
 SAMPLE_RATE = 16000
 
 
@@ -90,26 +100,101 @@ def download_models(models_root, log=None):
         _download(EMBEDDING_URL, emb_path)
 
 
-def run_diarization(audio, models_root, num_speakers=None, progress=None, num_threads=None):
-    """對 16kHz 單聲道 float32 音訊做說話者分離。
-    num_speakers=None 代表自動偵測人數。
-    progress(fraction) 會回報 0~1 的進度。
-    回傳 [(start秒, end秒, speaker編號), ...]，依開始時間排序。"""
-    if sherpa_onnx is None:
-        raise RuntimeError("找不到 sherpa-onnx 套件，請重新執行「安裝」腳本")
-    seg_path, emb_path = model_paths(models_root)
-    threads = num_threads or max(1, min(4, os.cpu_count() or 1))
+def _unit(v):
+    n = float(np.linalg.norm(v))
+    return v / n if n > 0 else v
 
+
+def merge_groups(vectors, seconds, num_speakers=None):
+    """把同一人的群合併。vectors 是每群的聲紋（長度 1），seconds 是每群的講話秒數。
+    有指定人數就合併到剩那麼多人，否則合併到彼此都不像為止。
+    回傳 [[群的索引, ...], ...]，每個元素是一個人。"""
+    groups = [[i] for i in range(len(vectors))]
+    vecs = [np.asarray(v, dtype=np.float64) for v in vectors]
+    secs = [float(x) for x in seconds]
+    while len(groups) > max(1, num_speakers or 1):
+        best = None
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                dist = 1.0 - float(vecs[i] @ vecs[j])
+                if num_speakers:
+                    # 講很少的群優先併掉，避免一小段雜音佔掉一個人的名額
+                    wi, wj = min(secs[i], WEIGHT_CAP_SECONDS), min(secs[j], WEIGHT_CAP_SECONDS)
+                    dist *= wi * wj / (wi + wj)
+                if best is None or dist < best[0]:
+                    best = (dist, i, j)
+        dist, i, j = best
+        if not num_speakers and dist > AUTO_MERGE_DISTANCE:
+            break
+        vecs[i] = _unit(vecs[i] * secs[i] + vecs[j] * secs[j])
+        secs[i] += secs[j]
+        groups[i] += groups[j]
+        del groups[j], vecs[j], secs[j]
+
+    if not num_speakers:
+        kept = [g for g, sec in zip(groups, secs) if sec >= AUTO_MIN_SECONDS]
+        groups = kept or [groups[secs.index(max(secs))]]
+    return groups
+
+
+def regroup_turns(turns, embed, num_speakers=None):
+    """第二輪分群：把分得太細的 turns 重新歸到正確的人。
+    embed(start, end) 回傳那段聲音的聲紋（長度 1），算不出來時回傳 None。
+    可用的聲音不夠分成指定人數時回傳 None。"""
+    by_group = {}
+    for t in turns:
+        if t[1] - t[0] >= RELIABLE_SECONDS:
+            by_group.setdefault(t[2], []).append(t)
+
+    ids, vectors, seconds = [], [], []
+    for gid, group in by_group.items():
+        total = 0.0
+        for s, e, _ in sorted(group, key=lambda t: t[0] - t[1])[:EMBED_TURNS]:
+            length = min(e - s, EMBED_MAX_SECONDS)
+            v = embed(s, s + length)
+            if v is not None:
+                total = total + v * length
+        if isinstance(total, float):
+            continue
+        ids.append(gid)
+        vectors.append(_unit(total))
+        seconds.append(sum(e - s for s, e, _ in group))
+    if not ids or len(ids) < (num_speakers or 1):
+        return None
+
+    people = merge_groups(vectors, seconds, num_speakers)
+    voices = [_unit(sum(vectors[i] * seconds[i] for i in g)) for g in people]
+    person_of = {ids[i]: n for n, g in enumerate(people) for i in g}
+
+    def closest(v, exclude=()):
+        options = [n for n in range(len(voices)) if n not in exclude]
+        return max(options or range(len(voices)), key=lambda n: float(voices[n] @ v))
+
+    for i, gid in enumerate(ids):  # 自動偵測時被排除的零星片段，歸給聲音最像的人
+        person_of.setdefault(gid, closest(vectors[i]))
+
+    long_turns = [(s, e, person_of[g]) for s, e, g in turns if e - s >= RELIABLE_SECONDS and g in person_of]
+    out = list(long_turns)
+    for s, e, g in turns:
+        if e - s >= RELIABLE_SECONDS and g in person_of:
+            continue
+        # 短句：如果是在別人講話時插進來的，就不會是正在講話的那個人
+        talking = {n for ls, le, n in long_turns if min(e, le) - max(s, ls) > (e - s) * 0.5}
+        v = embed(s, e)
+        if v is not None:
+            out.append((s, e, closest(v, talking)))
+    out.sort(key=lambda t: (t[0], t[1]))
+    return out
+
+
+def _diarize(audio, seg_path, emb_path, threads, num_clusters, progress):
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
         segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
             pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg_path),
             num_threads=threads,
         ),
         embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb_path, num_threads=threads),
-        clustering=sherpa_onnx.FastClusteringConfig(
-            num_clusters=int(num_speakers) if num_speakers else -1,
-            threshold=AUTO_THRESHOLD,
-        ),
+        clustering=sherpa_onnx.FastClusteringConfig(num_clusters=num_clusters, threshold=FINE_THRESHOLD),
         min_duration_on=0.3,
         min_duration_off=0.5,
     )
@@ -126,6 +211,49 @@ def run_diarization(audio, models_root, num_speakers=None, progress=None, num_th
     result = sd.process(audio, callback=cb).sort_by_start_time()
     turns = [(float(r.start), float(r.end), int(r.speaker)) for r in result]
     turns.sort(key=lambda t: (t[0], t[1]))
+    return turns
+
+
+def _make_embedder(audio, emb_path, threads):
+    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb_path, num_threads=threads)
+    )
+
+    def embed(start, end):
+        samples = audio[int(start * SAMPLE_RATE):int(end * SAMPLE_RATE)]
+        if len(samples) == 0:
+            return None
+        stream = extractor.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, samples)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            return None
+        return _unit(np.asarray(extractor.compute(stream), dtype=np.float64))
+
+    return embed
+
+
+def run_diarization(audio, models_root, num_speakers=None, progress=None, num_threads=None):
+    """對 16kHz 單聲道 float32 音訊做說話者分離。
+    num_speakers=None 代表自動偵測人數。
+    progress(fraction) 會回報 0~1 的進度。
+    回傳 [(start秒, end秒, speaker編號), ...]，依開始時間排序。
+
+    sherpa-onnx 直接指定人數時，常把「嗯」「對」和笑聲當成一個人，再把真正的講者全併成另一人。
+    所以先讓它分得很細，再由 regroup_turns 用夠長的講話段合併成正確的人數。"""
+    if sherpa_onnx is None:
+        raise RuntimeError("找不到 sherpa-onnx 套件，請重新執行「安裝」腳本")
+    seg_path, emb_path = model_paths(models_root)
+    threads = num_threads or max(1, min(4, os.cpu_count() or 1))
+
+    turns = _diarize(audio, seg_path, emb_path, threads, -1, progress)
+    if not turns:
+        return turns
+    regrouped = regroup_turns(turns, _make_embedder(audio, emb_path, threads), num_speakers)
+    if regrouped is not None:
+        return regrouped
+    if num_speakers:  # 錄音太短、可比對的聲音不夠，退回直接指定人數的做法
+        return _diarize(audio, seg_path, emb_path, threads, int(num_speakers), progress)
     return turns
 
 
